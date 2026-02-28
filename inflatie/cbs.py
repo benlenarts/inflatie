@@ -17,9 +17,14 @@ import cbsodata
 TABLE_OLD = "83131NED"  # 2015=100, t/m dec 2025
 TABLE_NEW = "86141NED"  # 2025=100, vanaf jan 2025
 
-# Grensmaand: laatste maand in de oude tabel, eerste jaar in de nieuwe
-CUTOFF = "2026-01"  # Vanaf deze maand alleen de nieuwe tabel
-OVERLAP = "2025-12"  # Deze maand zit in beide tabellen (voor herschaling)
+# Grensmaand: vanaf hier heeft alleen de nieuwe tabel data
+CUTOFF = "2026-01"
+
+# Overlappend jaar: heel 2025 zit in beide tabellen. We gebruiken het
+# volledige jaar om een stabielere herschaalfactor te berekenen (de ratio
+# tussen de twee tabellen varieert per maand door herweging van het mandje).
+OVERLAP_START = "2025-01"
+OVERLAP_END = "2025-12"
 
 # Nederlandse maandnamen zoals CBS ze teruggeeft in het Perioden-veld
 _MONTH_NAMES = {
@@ -151,31 +156,35 @@ def fetch_cpi(start: str, end: str) -> list[CPIRecord]:
         return _fetch_table(TABLE_NEW, start, end)
 
     # Cross-dataset: we moeten beide tabellen bevragen en aaneenketenen.
-    # Haal de oude reeks op t/m de overlappende maand (dec 2025)
-    old_records = _fetch_table(TABLE_OLD, start, OVERLAP)
+    # Gebruik de oude tabel voor alles t/m eind 2025 (die is daar het
+    # meest betrouwbaar), en de nieuwe tabel voor 2026+.
+    old_records = _fetch_table(TABLE_OLD, start, OVERLAP_END)
 
-    # Haal de nieuwe reeks op vanaf de overlappende maand (dec 2025)
-    new_records = _fetch_table(TABLE_NEW, OVERLAP, end)
+    # Haal het overlappende jaar op uit beide tabellen om een stabiele
+    # herschaalfactor te berekenen. De ratio old/new varieert per maand
+    # door herweging van het CPI-mandje, dus we middelen over alle
+    # beschikbare overlappende maanden.
+    old_overlap = _fetch_table(TABLE_OLD, OVERLAP_START, OVERLAP_END)
+    new_overlap = _fetch_table(TABLE_NEW, OVERLAP_START, OVERLAP_END)
 
-    if not old_records or not new_records:
-        # Fallback: als een van beide leeg is, geef terug wat we hebben
-        return old_records or new_records
+    if not old_overlap or not new_overlap:
+        return old_records
 
-    # Zoek de CPI-waarde van de overlappende maand in beide reeksen.
-    # Dit is het scharnierpunt waarmee we de nieuwe reeks herschalen.
-    old_overlap = next(r for r in old_records if r.period == OVERLAP)
-    new_overlap = next(r for r in new_records if r.period == OVERLAP)
+    # Bereken gemiddelde ratio over het overlappende jaar
+    old_by_period = {r.period: r.cpi for r in old_overlap}
+    ratios = [
+        old_by_period[r.period] / r.cpi
+        for r in new_overlap
+        if r.period in old_by_period
+    ]
+    scale = sum(ratios) / len(ratios)
 
-    # Herschaalfactor: hiermee brengen we de nieuwe reeks (2025=100)
-    # naar dezelfde schaal als de oude reeks (2015=100)
-    scale = old_overlap.cpi / new_overlap.cpi
+    # Haal alleen de maanden op die niet in de oude tabel zitten
+    new_records = _fetch_table(TABLE_NEW, CUTOFF, end)
 
-    # Herschaal de nieuwe records (behalve de overlappende maand, die
-    # al in old_records zit)
     scaled_new = [
         CPIRecord(period=r.period, cpi=r.cpi * scale)
         for r in new_records
-        if r.period > OVERLAP
     ]
 
     return old_records + scaled_new
