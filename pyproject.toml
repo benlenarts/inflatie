@@ -1,0 +1,13 @@
+[project]
+name = "inflatie"
+version = "0.1.0"
+description = "Bereken cumulatieve inflatie tussen twee datums op basis van CBS CPI-data"
+requires-python = ">=3.10"
+dependencies = ["cbsodata"]
+
+[project.scripts]
+inflatie = "inflatie.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
