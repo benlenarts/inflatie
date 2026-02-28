@@ -36,6 +36,33 @@ def _format_period_short(yyyy_mm: str) -> str:
     return f"{_MONTH_ABBR[month]} {year}"
 
 
+def _normalize_period(value: str) -> str | None:
+    """Normaliseer diverse periodenotaties naar YYYY-MM.
+
+    Accepteert: YYYY-MM, YYYY, YY-MM, YY.
+    Tweecijferige jaren worden geïnterpreteerd als 19xx (>=70) of 20xx (<70).
+    Jaar zonder maand wordt geïnterpreteerd als januari.
+    Geeft None terug bij ongeldige invoer.
+    """
+    # YYYY-MM
+    if re.match(r"^\d{4}-(0[1-9]|1[0-2])$", value):
+        return value
+    # YY-MM
+    if m := re.match(r"^(\d{2})-(0[1-9]|1[0-2])$", value):
+        year = int(m.group(1))
+        century = 1900 if year >= 70 else 2000
+        return f"{century + year}-{m.group(2)}"
+    # YYYY
+    if re.match(r"^\d{4}$", value):
+        return f"{value}-01"
+    # YY
+    if re.match(r"^\d{2}$", value):
+        year = int(value)
+        century = 1900 if year >= 70 else 2000
+        return f"{century + year}-01"
+    return None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line argumenten.
 
@@ -47,22 +74,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "start",
-        help="Startperiode in YYYY-MM formaat (bijv. 2020-01)",
+        help="Startperiode: YYYY-MM, YYYY, YY-MM of YY (bijv. 2020-01, 2020, 20-01, 20)",
     )
     parser.add_argument(
         "end",
         nargs="?",
         default=None,
-        help="Eindperiode in YYYY-MM formaat (standaard: huidige maand)",
+        help="Eindperiode (standaard: huidige maand)",
     )
 
     args = parser.parse_args(argv)
 
-    # Valideer YYYY-MM formaat
-    pattern = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
-    for label, value in [("start", args.start), ("end", args.end)]:
-        if value is not None and not pattern.match(value):
-            parser.error(f"Ongeldige periode voor {label}: '{value}' (verwacht YYYY-MM)")
+    # Normaliseer perioden: accepteer YYYY, YY, YY-MM en YYYY-MM
+    for attr in ("start", "end"):
+        value = getattr(args, attr)
+        if value is None:
+            continue
+        value = _normalize_period(value)
+        if value is None:
+            parser.error(
+                f"Ongeldige periode voor {attr}: '{getattr(args, attr)}' "
+                f"(verwacht YYYY-MM, YYYY, YY-MM of YY)"
+            )
+        setattr(args, attr, value)
 
     # Standaard eindperiode: huidige maand
     if args.end is None:
