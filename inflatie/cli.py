@@ -78,23 +78,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def format_table(rows: list[InflationRow]) -> str:
     """Formatteer de inflatietabel als leesbare tekst.
 
-    Kolommen: Maand, CPI, Maandmutatie, Cumulatief
+    Kolommen: Maand, CPI, Maandmutatie, Jaarmutatie, Cumulatief
     """
-    # Kolomkoppen
-    header = f"{'Maand':<12}{'CPI':>8}{'Maandmutatie':>15}{'Cumulatief':>13}"
+    header = f"{'Maand':<12}{'CPI':>8}{'Maandmutatie':>15}{'Jaarmutatie':>13}{'Cumulatief':>13}"
     separator = "-" * len(header)
     lines = [header, separator]
 
     for row in rows:
-        if row.month_change is None:
-            month_str = "—"
-        else:
-            month_str = f"{row.month_change:+.2f}%"
-
-        cumulative_str = f"{row.cumulative:.2f}%"
+        mom = "—" if row.month_change is None else f"{row.month_change:+.2f}%"
+        yoy = "—" if row.year_change is None else f"{row.year_change:+.1f}%"
+        cum = f"{row.cumulative:.2f}%"
 
         lines.append(
-            f"{row.period:<12}{row.cpi:>8.2f}{month_str:>15}{cumulative_str:>13}"
+            f"{row.period:<12}{row.cpi:>8.2f}{mom:>15}{yoy:>13}{cum:>13}"
         )
 
     return "\n".join(lines)
@@ -104,7 +100,13 @@ def main(argv: list[str] | None = None) -> None:
     """Hoofdfunctie: parse argumenten, haal data op, bereken en toon resultaat."""
     args = parse_args(argv)
 
+    # Haal 12 maanden vóór de startperiode op zodat we jaarmutatie
+    # kunnen berekenen voor de eerste maanden in de reeks.
+    start_year, start_month = args.start.split("-")
+    lookback_start = f"{int(start_year) - 1}-{start_month}"
+
     try:
+        lookback = fetch_cpi(lookback_start, args.start)
         records = fetch_cpi(args.start, args.end)
     except Exception as e:
         print(f"Fout bij ophalen CBS-data: {e}", file=sys.stderr)
@@ -114,7 +116,7 @@ def main(argv: list[str] | None = None) -> None:
         print("Geen CPI-data gevonden voor de opgegeven periode.", file=sys.stderr)
         sys.exit(1)
 
-    rows = calculate_inflation(records)
+    rows = calculate_inflation(records, lookback=lookback)
 
     # Samenvattingsregel
     start_label = _format_period_short(rows[0].period)
